@@ -165,6 +165,30 @@ provider is not asked."
     (setq claude-code-switch--last-provider provider)
     (apply orig args)))
 
+(defun claude-code-switch--sessions (dir)
+  "Return DIR's resumable sessions, newest first, as (ID TIME PROVIDER TITLE)."
+  (delq nil
+        (mapcar (lambda (file)
+                  (let ((provider (claude-code-switch--transcript-provider file))
+                        (title (claude-code-switch--transcript-title file)))
+                    (when (or provider title)
+                      (list (file-name-base file)
+                            (file-attribute-modification-time
+                             (file-attributes file))
+                            provider
+                            (or title "(untitled)")))))
+                (claude-code-switch--transcripts dir))))
+
+(defun claude-code-switch--session-row (session)
+  "Return the completion row of SESSION, an element of `--sessions'."
+  (pcase-let ((`(,id ,time ,provider ,title) session))
+    (format "[%s] %s  %s  %s"
+            (or (claude-code-switch--prop provider :tag) "??")
+            (format-time-string "%Y-%m-%d %H:%M" time)
+            (truncate-string-to-width
+             (replace-regexp-in-string "\n" " " title) 70 nil nil "…")
+            (substring id 0 (min 8 (length id))))))
+
 ;;;###autoload
 (define-minor-mode claude-code-switch-mode
   "Pick Claude Code's provider when starting, continuing or resuming a session."
