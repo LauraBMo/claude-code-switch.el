@@ -75,7 +75,7 @@ Requires Emacs 29.1 and claude-code-ide.el 0.3.0.
   verified for any provider pair.
 - The resume advice calls `claude-code-ide--start-session`, a private function of
   claude-code-ide.el. An upstream rename breaks it loudly, not silently.
-- Only the end of each transcript (256 KiB) is searched for its model and title,
+- Only the end of each transcript (`claude-code-switch-tail-bytes`, 256 KiB) is searched for its model and title,
   so listing stays fast with multi-megabyte sessions.
 - Not to be confused with `ccm`/[claude-code-switch](https://github.com/foreveryh/claude-code-switch),
   a shell tool that rewrites your environment. This package is Emacs-only and

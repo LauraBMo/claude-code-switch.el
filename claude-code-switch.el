@@ -93,15 +93,19 @@ A name from `claude-code-switch-providers'; nil means the first of them."
         (user-error "Launcher %S of provider %S not found in `exec-path'"
                     command provider))))
 
-(defconst claude-code-switch--tail-bytes 262144
-  "How much of a transcript's end is searched for its model and title.")
+(defcustom claude-code-switch-tail-bytes 262144
+  "How many bytes at the end of a transcript are searched.
+The model and the title are sought there; transcripts reach several MiB."
+  :type 'natnum
+  :group 'claude-code-switch)
 
 (defun claude-code-switch--transcripts (dir)
   "Return DIR's Claude Code transcripts, newest first.
 Claude Code names project directories by replacing every non-alphanumeric
 character in the project path with a dash."
   (let* ((slug (replace-regexp-in-string
-                "[^[:alnum:]]" "-" (directory-file-name (expand-file-name dir))))
+                "[^[:alnum:]]" "-"
+                (directory-file-name (expand-file-name dir))))
          (project-dir (expand-file-name
                        slug claude-code-switch-projects-directory)))
     (when (file-directory-p project-dir)
@@ -116,7 +120,7 @@ character in the project path with a dash."
   (with-temp-buffer
     (let ((size (file-attribute-size (file-attributes file))))
       (insert-file-contents
-       file nil (max 0 (- size claude-code-switch--tail-bytes)) size))
+       file nil (max 0 (- size claude-code-switch-tail-bytes)) size))
     (goto-char (point-max))
     (when (re-search-backward regexp nil t)
       (match-string 1))))
@@ -148,7 +152,8 @@ character in the project path with a dash."
       (car (claude-code-switch--names))))
 
 (defun claude-code-switch--new (orig &rest args)
-  "Ask for a provider, then call ORIG (`claude-code-ide') on its launcher."
+  "Ask for a provider, then call ORIG (`claude-code-ide') with ARGS.
+ORIG runs on the launcher of the provider chosen."
   (let* ((provider (completing-read "Claude Code provider: "
                                     (claude-code-switch--names) nil t nil nil
                                     (claude-code-switch--default-provider)))
@@ -157,9 +162,9 @@ character in the project path with a dash."
     (apply orig args)))
 
 (defun claude-code-switch--continue (orig &rest args)
-  "Call ORIG (`claude-code-ide-continue') on the launcher of its conversation.
-The conversation it attaches to is the newest of the directory, so its
-provider is not asked."
+  "Call ORIG (`claude-code-ide-continue') with ARGS.
+ORIG runs on the launcher of the conversation it attaches to, the newest of
+the directory, so the provider is not asked."
   (let* ((provider (claude-code-switch--default-provider))
          (claude-code-ide-cli-path (claude-code-switch--cli provider)))
     (setq claude-code-switch--last-provider provider)
@@ -169,7 +174,8 @@ provider is not asked."
   "Return DIR's resumable sessions, newest first, as (ID TIME PROVIDER TITLE)."
   (delq nil
         (mapcar (lambda (file)
-                  (let ((provider (claude-code-switch--transcript-provider file))
+                  (let ((provider
+                         (claude-code-switch--transcript-provider file))
                         (title (claude-code-switch--transcript-title file)))
                     (when (or provider title)
                       (list (file-name-base file)

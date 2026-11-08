@@ -6,9 +6,8 @@
 
 ;;; Commentary:
 
-;; Run with:
-;;   emacs -Q --batch -L . -L PATH/TO/claude-code-ide -l claude-code-switch-test.el \
-;;         -f ert-run-tests-batch-and-exit
+;; Run `ert-run-tests-batch-and-exit' in a batch Emacs whose load path holds this
+;; directory and claude-code-ide.
 ;; Transcripts are fixtures built in a temporary projects directory.
 
 ;;; Code:
@@ -63,7 +62,7 @@
 (ert-deftest claude-code-switch-test-provider-reads-the-tail ()
   "A model named only in the last bytes of a transcript larger than the tail."
   (claude-code-switch-test--with-projects
-    (let ((junk (make-string (* 2 claude-code-switch--tail-bytes) ?x)))
+    (let ((junk (make-string (* 2 claude-code-switch-tail-bytes) ?x)))
       (should (equal "deepseek"
                      (claude-code-switch--transcript-provider
                       (claude-code-switch-test--transcript
