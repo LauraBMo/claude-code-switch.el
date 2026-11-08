@@ -189,6 +189,49 @@ provider is not asked."
              (replace-regexp-in-string "\n" " " title) 70 nil nil "…")
             (substring id 0 (min 8 (length id))))))
 
+(defun claude-code-switch--read-provider (current)
+  "Ask whether to keep CURRENT, the session's provider, or switch.
+When CURRENT is nil (no model recorded) ask for the provider outright."
+  (let ((names (claude-code-switch--names)))
+    (if (null current)
+        (completing-read "Resume under provider: " names nil t nil nil
+                         (claude-code-switch--default-provider))
+      (let* ((keep (format "Continue with %s" current))
+             (choices (cons (cons keep current)
+                            (mapcar (lambda (name)
+                                      (cons (format "Switch to %s" name) name))
+                                    (delete current names)))))
+        (cdr (assoc (completing-read "Resume as: " choices nil t nil nil keep)
+                    choices))))))
+
+(defun claude-code-switch--resume (&rest _)
+  "Resume a session of any provider, optionally under another one.
+Replaces `claude-code-ide-resume': the sessions of every provider are listed
+newest first, and the session is opened with `claude -r ID', so Claude Code's
+own picker never appears."
+  (interactive)
+  (let* ((sessions (or (claude-code-switch--sessions
+                        (claude-code-ide--get-working-directory))
+                       (user-error "No Claude Code sessions in this directory")))
+         (rows (mapcar (lambda (session)
+                         (cons (claude-code-switch--session-row session) session))
+                       sessions))
+         (row (completing-read
+               "Resume session: "
+               (lambda (string pred action)
+                 (if (eq action 'metadata)
+                     '(metadata (display-sort-function . identity))
+                   (complete-with-action action rows string pred)))
+               nil t))
+         (session (cdr (assoc row rows)))
+         (provider (claude-code-switch--read-provider (nth 2 session)))
+         (claude-code-ide-cli-path (claude-code-switch--cli provider))
+         (claude-code-ide-cli-extra-flags
+          (string-trim (concat claude-code-ide-cli-extra-flags
+                               " -r " (car session)))))
+    (setq claude-code-switch--last-provider provider)
+    (claude-code-ide--start-session)))
+
 ;;;###autoload
 (define-minor-mode claude-code-switch-mode
   "Pick Claude Code's provider when starting, continuing or resuming a session."
@@ -196,10 +239,12 @@ provider is not asked."
   :group 'claude-code-switch
   (if claude-code-switch-mode
       (progn
-        (advice-add 'claude-code-ide          :around #'claude-code-switch--new)
-        (advice-add 'claude-code-ide-continue :around #'claude-code-switch--continue))
+        (advice-add 'claude-code-ide          :around   #'claude-code-switch--new)
+        (advice-add 'claude-code-ide-continue :around   #'claude-code-switch--continue)
+        (advice-add 'claude-code-ide-resume   :override #'claude-code-switch--resume))
     (advice-remove 'claude-code-ide          #'claude-code-switch--new)
-    (advice-remove 'claude-code-ide-continue #'claude-code-switch--continue)))
+    (advice-remove 'claude-code-ide-continue #'claude-code-switch--continue)
+    (advice-remove 'claude-code-ide-resume   #'claude-code-switch--resume)))
 
 (provide 'claude-code-switch)
 ;;; claude-code-switch.el ends here
