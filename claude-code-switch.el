@@ -147,5 +147,35 @@ character in the project path with a dash."
       claude-code-switch-default-provider
       (car (claude-code-switch--names))))
 
+(defun claude-code-switch--new (orig &rest args)
+  "Ask for a provider, then call ORIG (`claude-code-ide') on its launcher."
+  (let* ((provider (completing-read "Claude Code provider: "
+                                    (claude-code-switch--names) nil t nil nil
+                                    (claude-code-switch--default-provider)))
+         (claude-code-ide-cli-path (claude-code-switch--cli provider)))
+    (setq claude-code-switch--last-provider provider)
+    (apply orig args)))
+
+(defun claude-code-switch--continue (orig &rest args)
+  "Call ORIG (`claude-code-ide-continue') on the launcher of its conversation.
+The conversation it attaches to is the newest of the directory, so its
+provider is not asked."
+  (let* ((provider (claude-code-switch--default-provider))
+         (claude-code-ide-cli-path (claude-code-switch--cli provider)))
+    (setq claude-code-switch--last-provider provider)
+    (apply orig args)))
+
+;;;###autoload
+(define-minor-mode claude-code-switch-mode
+  "Pick Claude Code's provider when starting, continuing or resuming a session."
+  :global t
+  :group 'claude-code-switch
+  (if claude-code-switch-mode
+      (progn
+        (advice-add 'claude-code-ide          :around #'claude-code-switch--new)
+        (advice-add 'claude-code-ide-continue :around #'claude-code-switch--continue))
+    (advice-remove 'claude-code-ide          #'claude-code-switch--new)
+    (advice-remove 'claude-code-ide-continue #'claude-code-switch--continue)))
+
 (provide 'claude-code-switch)
 ;;; claude-code-switch.el ends here
