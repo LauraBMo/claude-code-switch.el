@@ -93,5 +93,59 @@ A name from `claude-code-switch-providers'; nil means the first of them."
         (user-error "Launcher %S of provider %S not found in `exec-path'"
                     command provider))))
 
+(defconst claude-code-switch--tail-bytes 262144
+  "How much of a transcript's end is searched for its model and title.")
+
+(defun claude-code-switch--transcripts (dir)
+  "Return DIR's Claude Code transcripts, newest first.
+Claude Code names project directories by replacing every non-alphanumeric
+character in the project path with a dash."
+  (let* ((slug (replace-regexp-in-string
+                "[^[:alnum:]]" "-" (directory-file-name (expand-file-name dir))))
+         (project-dir (expand-file-name
+                       slug claude-code-switch-projects-directory)))
+    (when (file-directory-p project-dir)
+      (sort (directory-files project-dir t "\\.jsonl\\'")
+            (lambda (a b)
+              (time-less-p
+               (file-attribute-modification-time (file-attributes b))
+               (file-attribute-modification-time (file-attributes a))))))))
+
+(defun claude-code-switch--tail-search (file regexp)
+  "Return group 1 of the last match of REGEXP in the tail of FILE, or nil."
+  (with-temp-buffer
+    (let ((size (file-attribute-size (file-attributes file))))
+      (insert-file-contents
+       file nil (max 0 (- size claude-code-switch--tail-bytes)) size))
+    (goto-char (point-max))
+    (when (re-search-backward regexp nil t)
+      (match-string 1))))
+
+(defun claude-code-switch--transcript-provider (file)
+  "Return the name of the provider transcript FILE ran on, or nil."
+  (when-let* ((model (claude-code-switch--tail-search
+                      file "\"model\":\"\\([^\"]+\\)\"")))
+    (car (seq-find (lambda (entry)
+                     (let ((prefix (plist-get (cdr entry) :model-prefix)))
+                       (and prefix (string-prefix-p prefix model))))
+                   claude-code-switch-providers))))
+
+(defun claude-code-switch--transcript-title (file)
+  "Return the title of transcript FILE: Claude Code's AI title or last prompt."
+  (let ((json (or (claude-code-switch--tail-search
+                   file "\"aiTitle\":\\(\"\\(?:[^\"\\]\\|\\\\.\\)*\"\\)")
+                  (claude-code-switch--tail-search
+                   file "\"lastPrompt\":\\(\"\\(?:[^\"\\]\\|\\\\.\\)*\"\\)"))))
+    (and json (json-parse-string json))))
+
+(defun claude-code-switch--default-provider ()
+  "Provider of the working directory's newest transcript, else a fallback."
+  (or (when-let* ((file (car (claude-code-switch--transcripts
+                              (claude-code-ide--get-working-directory)))))
+        (claude-code-switch--transcript-provider file))
+      claude-code-switch--last-provider
+      claude-code-switch-default-provider
+      (car (claude-code-switch--names))))
+
 (provide 'claude-code-switch)
 ;;; claude-code-switch.el ends here
