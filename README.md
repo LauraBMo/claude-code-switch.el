@@ -71,8 +71,8 @@ Requires Emacs 29.1 and claude-code-ide.el 0.3.0.
 ## Things to know
 
 - **Resuming under the other provider** replays a transcript that names the other
-  provider's models. It is offered, and it works for the author's DeepSeek and
-  Claude pair; other pairs are untested.
+  provider's models. It is offered, but whether the CLI accepts it has not been
+  verified for any provider pair.
 - The resume advice calls `claude-code-ide--start-session`, a private function of
   claude-code-ide.el. An upstream rename breaks it loudly, not silently.
 - Only the end of each transcript (256 KiB) is searched for its model and title,
