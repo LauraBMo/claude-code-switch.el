@@ -1,0 +1,97 @@
+;;; claude-code-switch.el --- Pick Claude Code's provider per session -*- lexical-binding: t; -*-
+
+;; Copyright (C) 2026 LauraBMo
+
+;; Author: LauraBMo
+;; Maintainer: LauraBMo <laurea987@gmail.com>
+;; URL: https://github.com/LauraBMo/claude-code-switch.el
+;; Version: 0.1.0
+;; Package-Requires: ((emacs "29.1") (claude-code-ide "0.3.0"))
+;; Keywords: tools, convenience
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;; This file is not part of GNU Emacs.
+
+;;; Commentary:
+
+;; The Claude Code CLI reads its provider from environment variables that are
+;; fixed for the life of the process, so one machine that talks to both the
+;; Claude subscription and an Anthropic-compatible endpoint (DeepSeek, z.ai, a
+;; proxy) needs a different launcher per session.  This package teaches
+;; `claude-code-ide' to pick one.
+;;
+;;   - `claude-code-ide' asks which provider to start.
+;;   - `claude-code-ide-continue' keeps the provider of the conversation it
+;;     attaches to.
+;;   - `claude-code-ide-resume' lists the sessions of BOTH providers, then
+;;     lets you continue the picked one or switch it to the other provider.
+;;
+;; A provider is a launcher command you supply (see
+;; `claude-code-switch-providers'), usually a two-line wrapper script that
+;; exports or unsets the `ANTHROPIC_*' variables and execs `claude'.
+;;
+;; Enable with `claude-code-switch-mode'.
+
+;;; Code:
+
+(require 'subr-x)
+(require 'pcase)
+(require 'seq)
+(require 'claude-code-ide)
+
+(declare-function claude-code-ide--get-working-directory "claude-code-ide")
+(declare-function claude-code-ide--start-session "claude-code-ide")
+(defvar claude-code-ide-cli-path)
+(defvar claude-code-ide-cli-extra-flags)
+
+(defgroup claude-code-switch nil
+  "Pick Claude Code's provider per session."
+  :group 'tools
+  :prefix "claude-code-switch-")
+
+(defcustom claude-code-switch-providers
+  '(("claude"   :command "claude-cl" :model-prefix "claude"   :tag "cl")
+    ("deepseek" :command "claude-ds" :model-prefix "deepseek" :tag "ds"))
+  "Providers Claude Code can run on.
+Each element is (NAME . PLIST).  The plist keys are:
+  :command       launcher executable, found with `executable-find'
+  :model-prefix  prefix of the model names this provider serves; used to tell
+                 which provider a past transcript ran on
+  :tag           short label shown in the session list"
+  :type '(alist :key-type (string :tag "Name")
+                :value-type (plist :options ((:command string)
+                                             (:model-prefix string)
+                                             (:tag string))))
+  :group 'claude-code-switch)
+
+(defcustom claude-code-switch-projects-directory "~/.claude/projects/"
+  "Directory where Claude Code keeps one transcript folder per project."
+  :type 'directory
+  :group 'claude-code-switch)
+
+(defcustom claude-code-switch-default-provider nil
+  "Provider offered when nothing else says which one is likely.
+A name from `claude-code-switch-providers'; nil means the first of them."
+  :type '(choice (const :tag "First provider" nil) string)
+  :group 'claude-code-switch)
+
+(defvar claude-code-switch--last-provider nil
+  "Provider chosen for the most recent launch.")
+
+(defun claude-code-switch--names ()
+  "Return the provider names."
+  (mapcar #'car claude-code-switch-providers))
+
+(defun claude-code-switch--prop (provider key)
+  "Return KEY of PROVIDER's entry in `claude-code-switch-providers'."
+  (plist-get (cdr (assoc provider claude-code-switch-providers)) key))
+
+(defun claude-code-switch--cli (provider)
+  "Return the launcher executable of PROVIDER, or signal a `user-error'."
+  (let ((command (claude-code-switch--prop provider :command)))
+    (or (and command (executable-find command))
+        (user-error "Launcher %S of provider %S not found in `exec-path'"
+                    command provider))))
+
+(provide 'claude-code-switch)
+;;; claude-code-switch.el ends here
