@@ -25,6 +25,8 @@
 ;;     attaches to.
 ;;   - `claude-code-ide-resume' lists the sessions of BOTH providers, then
 ;;     lets you continue the picked one or switch it to the other provider.
+;;   - `claude-code-switch-list-all-sessions' does the same for every project
+;;     below the current directory, and opens a file of the picked one.
 ;;
 ;; A provider is a launcher command you supply (see
 ;; `claude-code-switch-providers'), usually a two-line wrapper script that
@@ -37,6 +39,7 @@
 (require 'subr-x)
 (require 'pcase)
 (require 'seq)
+(require 'project)
 (require 'claude-code-ide)
 
 (declare-function claude-code-ide--get-working-directory "claude-code-ide")
@@ -99,15 +102,16 @@ The model and the title are sought there; transcripts reach several MiB."
   :type 'natnum
   :group 'claude-code-switch)
 
+(defun claude-code-switch--slug (dir)
+  "Return the name of the folder where Claude Code keeps DIR's transcripts.
+Claude Code replaces every non-alphanumeric character in the path with a dash."
+  (replace-regexp-in-string
+   "[^[:alnum:]]" "-" (directory-file-name (expand-file-name dir))))
+
 (defun claude-code-switch--transcripts (dir)
-  "Return DIR's Claude Code transcripts, newest first.
-Claude Code names project directories by replacing every non-alphanumeric
-character in the project path with a dash."
-  (let* ((slug (replace-regexp-in-string
-                "[^[:alnum:]]" "-"
-                (directory-file-name (expand-file-name dir))))
-         (project-dir (expand-file-name
-                       slug claude-code-switch-projects-directory)))
+  "Return DIR's Claude Code transcripts, newest first."
+  (let ((project-dir (expand-file-name (claude-code-switch--slug dir)
+                                       claude-code-switch-projects-directory)))
     (when (file-directory-p project-dir)
       (sort (directory-files project-dir t "\\.jsonl\\'")
             (lambda (a b)
@@ -237,6 +241,140 @@ own picker never appears."
                                " -r " (car session)))))
     (setq claude-code-switch--last-provider provider)
     (claude-code-ide--start-session)))
+
+;;; Sessions of every project below a directory
+
+(defcustom claude-code-switch-ignored-directories
+  (list (concat "\\`" (regexp-quote (expand-file-name "~/.claude/")) "."))
+  "Regexps of working directories whose sessions are never listed.
+Matched against the expanded working directory, without a trailing slash.
+The default hides everything below ~/.claude (not ~/.claude itself): those
+are Claude Code's own scratch places."
+  :type '(repeat regexp)
+  :group 'claude-code-switch)
+
+(defcustom claude-code-switch-head-bytes 65536
+  "How many bytes at the start of a transcript are searched for its directory."
+  :type 'natnum
+  :group 'claude-code-switch)
+
+(defun claude-code-switch--transcript-cwd (file)
+  "Return the working directory transcript FILE was started in, or nil."
+  (with-temp-buffer
+    (insert-file-contents file nil 0 claude-code-switch-head-bytes)
+    (goto-char (point-min))
+    (when (re-search-forward "\"cwd\":\\(\"\\(?:[^\"\\]\\|\\\\.\\)*\"\\)" nil t)
+      (json-parse-string (match-string 1)))))
+
+(defun claude-code-switch--all-sessions (root)
+  "Return the sessions started in ROOT or below it, newest first.
+Each is (ID TIME PROVIDER TITLE CWD STORE), STORE being the name of the folder
+of `claude-code-switch-projects-directory' that holds the transcript.  A
+transcript whose STORE is not CWD's slug is a copy (the project folder was
+copied or moved); it is dropped when CWD's own folder has the same session."
+  (let ((root (file-name-as-directory (expand-file-name root)))
+        (projects (expand-file-name claude-code-switch-projects-directory))
+        sessions)
+    (dolist (store-dir (directory-files projects t "\\`[^.]"))
+      (when (file-directory-p store-dir)
+        (dolist (file (directory-files store-dir t "\\.jsonl\\'"))
+          (let* ((cwd (claude-code-switch--transcript-cwd file))
+                 (store (file-name-nondirectory store-dir))
+                 (slug (and cwd (claude-code-switch--slug cwd))))
+            (when (and cwd
+                       (string-prefix-p root (file-name-as-directory cwd))
+                       (not (seq-some (lambda (re) (string-match-p re cwd))
+                                      claude-code-switch-ignored-directories))
+                       (or (equal store slug)
+                           (not (file-exists-p
+                                 (expand-file-name (file-name-nondirectory file)
+                                                   (expand-file-name slug projects))))))
+              (let ((provider (claude-code-switch--transcript-provider file))
+                    (title (claude-code-switch--transcript-title file)))
+                (when (or provider title)
+                  (push (list (file-name-base file)
+                              (file-attribute-modification-time
+                               (file-attributes file))
+                              provider (or title "(untitled)") cwd store)
+                        sessions))))))))
+    (sort sessions (lambda (a b) (time-less-p (nth 1 b) (nth 1 a))))))
+
+(defun claude-code-switch--all-session-row (session width)
+  "Return the completion row of SESSION, its path padded to WIDTH."
+  (pcase-let ((`(,id ,time ,provider ,title ,cwd ,store) session))
+    (format "[%s] %s  %s  %s%s  %s"
+            (or (claude-code-switch--prop provider :tag) "??")
+            (format-time-string "%Y-%m-%d %H:%M" time)
+            (truncate-string-to-width (abbreviate-file-name cwd) width nil ?\s "…")
+            (if (equal store (claude-code-switch--slug cwd)) "" "(moved) ")
+            (truncate-string-to-width
+             (replace-regexp-in-string "\n" " " title) 70 nil nil "…")
+            (substring id 0 (min 8 (length id))))))
+
+(defun claude-code-switch--launch-dir (session)
+  "Return the directory SESSION must be resumed from, with a trailing slash.
+Claude Code finds a session only from the directory whose slug names the
+transcript's folder.  That is its working directory, unless the transcript
+was copied there from elsewhere; then ask for the directory."
+  (pcase-let ((`(,_id ,_time ,_provider ,_title ,cwd ,store) session))
+    (if (equal store (claude-code-switch--slug cwd))
+        (file-name-as-directory cwd)
+      (let (dir)
+        (while (not (equal store (claude-code-switch--slug
+                                  (setq dir (read-directory-name
+                                             (format "Stored as %s; resume from: "
+                                                     store))))))
+          (message "%s does not match %s" (abbreviate-file-name dir) store)
+          (sit-for 1.5))
+        (file-name-as-directory (expand-file-name dir))))))
+
+;;;###autoload
+(defun claude-code-switch-list-all-sessions (&optional all)
+  "Resume a Claude Code session of any project below `default-directory'.
+With prefix argument ALL, list the sessions below the home directory.
+Open a file of the picked project, then resume the session beside it, after
+asking its provider as `claude-code-ide-resume' does.  The completion
+category is `claude-code-switch-session'."
+  (interactive "P")
+  (let* ((root (if all "~" default-directory))
+         (sessions (or (claude-code-switch--all-sessions root)
+                       (user-error "No Claude Code sessions below %s"
+                                   (abbreviate-file-name root))))
+         (width (min 40 (apply #'max (mapcar (lambda (s)
+                                               (length (abbreviate-file-name
+                                                        (nth 4 s))))
+                                             sessions))))
+         (rows (mapcar (lambda (session)
+                         (cons (claude-code-switch--all-session-row session width)
+                               session))
+                       sessions))
+         (row (completing-read
+               (format "Sessions below %s: " (abbreviate-file-name root))
+               (lambda (string pred action)
+                 (if (eq action 'metadata)
+                     '(metadata (category . claude-code-switch-session)
+                                (display-sort-function . identity))
+                   (complete-with-action action rows string pred)))
+               nil t))
+         (session (cdr (assoc row rows)))
+         (dir (claude-code-switch--launch-dir session))
+         (provider (let ((default-directory dir))
+                     (claude-code-switch--read-provider (nth 2 session)))))
+    ;; The file first, so the session's window opens beside it.
+    (let ((default-directory dir))
+      (if (project-current)
+          (project-find-file)
+        (find-file (read-file-name "Find file: " dir))))
+    ;; `claude-code-ide' runs Claude in the project root; the session has to
+    ;; run in DIR, the only place Claude Code finds it.
+    (let ((default-directory dir)
+          (project-find-functions nil)
+          (claude-code-ide-cli-path (claude-code-switch--cli provider))
+          (claude-code-ide-cli-extra-flags
+           (string-trim (concat claude-code-ide-cli-extra-flags
+                                " -r " (car session)))))
+      (setq claude-code-switch--last-provider provider)
+      (claude-code-ide--start-session))))
 
 ;;;###autoload
 (define-minor-mode claude-code-switch-mode

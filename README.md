@@ -14,6 +14,7 @@ adds the asking.
 | `claude-code-ide` | Asks which provider to start (the default is the one the directory last used). |
 | `claude-code-ide-continue` | No question: it attaches to the newest conversation and keeps *its* provider. |
 | `claude-code-ide-resume` | One list of the directory's sessions from **all** providers, then *Continue with X* or *Switch to Y*. |
+| `claude-code-switch-list-all-sessions` | The same list for every project **below** the current directory (`C-u`: below `~`), with each session's path; opens a file of the picked project, then resumes the session beside it. Sessions started below `~/.claude/` are hidden (`claude-code-switch-ignored-directories`). Completion category `claude-code-switch-session`, for `vertico-multiform` and embark. |
 
 The resume list reads Claude Code's own transcripts, so it includes sessions
 started outside Emacs:
@@ -73,7 +74,11 @@ Requires Emacs 29.1 and claude-code-ide.el 0.3.0.
 - **Resuming under the other provider** replays a transcript that names the other
   provider's models. It is offered, but whether the CLI accepts it has not been
   verified for any provider pair.
-- The resume advice calls `claude-code-ide--start-session`, a private function of
+- **Copied projects.** Claude Code finds a session only from the directory whose
+  slug names the transcript's folder. A transcript whose recorded directory has
+  another slug is a copy; the all-projects list drops it when the original exists,
+  and otherwise marks it `(moved)` and asks where to resume it from.
+- The resume advice and `claude-code-switch-list-all-sessions` call `claude-code-ide--start-session`, a private function of
   claude-code-ide.el. An upstream rename breaks it loudly, not silently.
 - Only the end of each transcript (`claude-code-switch-tail-bytes`, 256 KiB) is searched for its model and title,
   so listing stays fast with multi-megabyte sessions.
